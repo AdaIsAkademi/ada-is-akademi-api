@@ -1,0 +1,844 @@
+// Ada İş Akademi — Prisma Schema
+// Supabase PostgreSQL + pgvector
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  extensions = [pgvector(map: "vector")]
+}
+
+// ─────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────
+
+enum UserRole {
+  system_admin
+  employer
+  supervisor
+  worker
+}
+
+enum AccountStatus {
+  pending
+  active
+  suspended
+}
+
+enum CheckInMode {
+  qr
+  manual
+}
+
+enum JobPostingStatus {
+  draft
+  published
+  closed
+  cancelled
+}
+
+enum JobListingStatus {
+  draft
+  active
+  paused
+  closed
+  expired
+}
+
+enum JobListingType {
+  full_time
+  part_time
+  internship
+  remote
+  contract
+}
+
+enum ApplicationStatus {
+  pending
+  reviewed
+  accepted
+  rejected
+}
+
+enum AssignmentStatus {
+  assigned
+  checked_in
+  completed
+  disputed
+  cancelled
+}
+
+enum PayoutStatus {
+  pending
+  processing
+  paid
+  disputed
+}
+
+enum InvoiceStatus {
+  draft
+  invoiced
+  partially_paid
+  paid
+  overdue
+}
+
+enum CreditTransactionType {
+  purchase
+  spend
+  refund
+  expire
+}
+
+enum SquadMemberStatus {
+  invited
+  active
+  left
+}
+
+enum SquadApplicationStatus {
+  pending
+  accepted
+  rejected
+}
+
+enum CvUploadStatus {
+  uploaded
+  extracting
+  awaiting_review
+  confirmed
+  failed
+}
+
+enum ConfidenceLevel {
+  high
+  medium
+  low
+}
+
+enum CommissionType {
+  percentage
+  fixed_amount
+}
+
+enum CommissionScope {
+  global
+  job_category
+  employer
+  worker
+}
+
+enum NotificationChannel {
+  push
+  sms
+  email
+}
+
+// ─────────────────────────────────────────
+// AUTH & USERS
+// ─────────────────────────────────────────
+
+model UserProfile {
+  id        String        @id @default(uuid()) // Supabase auth.users.id ile eşleşir
+  email     String        @unique
+  fullName  String        @map("full_name")
+  role      UserRole
+  status    AccountStatus @default(pending)
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  sessions     UserSession[]
+  worker       Worker?
+  employer     Employer?
+  supervisorAt LocationSupervisor[]
+
+  @@map("user_profiles")
+}
+
+model UserSession {
+  id               String   @id @default(uuid())
+  userId           String   @map("user_id")
+  deviceId         String   @map("device_id")
+  deviceName       String   @map("device_name")
+  platform         String // iOS | Android | Web
+  fcmToken         String?  @map("fcm_token")
+  refreshTokenHash String   @map("refresh_token_hash")
+  lastActiveAt     DateTime @default(now()) @map("last_active_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+  isActive         Boolean  @default(true) @map("is_active")
+
+  user UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, deviceId])
+  @@map("user_sessions")
+}
+
+// ─────────────────────────────────────────
+// EMPLOYER
+// ─────────────────────────────────────────
+
+model Employer {
+  id            String    @id @default(uuid())
+  userId        String    @unique @map("user_id")
+  companyName   String    @map("company_name")
+  sector        String?
+  description   String?
+  logoObjectKey String?   @map("logo_object_key")
+  isApproved    Boolean   @default(false) @map("is_approved")
+  approvedAt    DateTime? @map("approved_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  user            UserProfile              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  locations       Location[]
+  socialLinks     EmployerSocialLink[]
+  jobPostings     JobPosting[]
+  jobListings     JobListing[]
+  commissionRules CommissionRule[]
+  invoices        CommissionReceivable[]
+  favoriteWorkers EmployerFavoriteWorker[]
+
+  @@map("employers")
+}
+
+model EmployerSocialLink {
+  id         String @id @default(uuid())
+  employerId String @map("employer_id")
+  platform   String
+  url        String
+
+  employer Employer @relation(fields: [employerId], references: [id], onDelete: Cascade)
+
+  @@map("employer_social_links")
+}
+
+model Location {
+  id                   String      @id @default(uuid())
+  employerId           String      @map("employer_id")
+  name                 String
+  address              String
+  city                 String
+  lat                  Float
+  lng                  Float
+  checkInMode          CheckInMode @default(qr) @map("check_in_mode")
+  geofenceRadiusMeters Int         @default(200) @map("geofence_radius_meters")
+  isActive             Boolean     @default(true) @map("is_active")
+  createdAt            DateTime    @default(now()) @map("created_at")
+
+  employer    Employer             @relation(fields: [employerId], references: [id], onDelete: Cascade)
+  supervisors LocationSupervisor[]
+  jobPostings JobPosting[]
+
+  @@map("locations")
+}
+
+model LocationSupervisor {
+  locationId String   @map("location_id")
+  userId     String   @map("user_id")
+  assignedAt DateTime @default(now()) @map("assigned_at")
+
+  location Location    @relation(fields: [locationId], references: [id], onDelete: Cascade)
+  user     UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([locationId, userId])
+  @@map("location_supervisors")
+}
+
+model EmployerFavoriteWorker {
+  employerId String   @map("employer_id")
+  workerId   String   @map("worker_id")
+  note       String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  employer Employer @relation(fields: [employerId], references: [id], onDelete: Cascade)
+  worker   Worker   @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@id([employerId, workerId])
+  @@map("employer_favorite_workers")
+}
+
+// ─────────────────────────────────────────
+// WORKER
+// ─────────────────────────────────────────
+
+model Worker {
+  id                String    @id @default(uuid())
+  userId            String    @unique @map("user_id")
+  firstName         String    @map("first_name")
+  lastName          String    @map("last_name")
+  nationality       String?
+  dateOfBirth       DateTime? @map("date_of_birth")
+  university        String?
+  bio               String?
+  photoObjectKey    String?   @map("photo_object_key")
+  expectedSalaryMin Decimal?  @map("expected_salary_min")
+  expectedSalaryMax Decimal?  @map("expected_salary_max")
+  salaryCurrency    String?   @default("TRY") @map("salary_currency")
+  rating            Float     @default(0)
+  reliabilityScore  Float     @default(0) @map("reliability_score")
+  totalShifts       Int       @default(0) @map("total_shifts")
+  totalHours        Float     @default(0) @map("total_hours")
+  employerViewCount Int       @default(0) @map("employer_view_count")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  // pgvector embedding (1536 dim — OpenAI text-embedding-3-small)
+  // skillEmbedding  Unsupported("vector(1536)")? @map("skill_embedding")
+
+  user             UserProfile                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skills           WorkerSkill[]
+  educations       WorkerEducation[]
+  experiences      WorkerExperience[]
+  certificates     WorkerCertificate[]
+  references       WorkerReference[]
+  languages        WorkerLanguage[]
+  availability     WorkerAvailability[]
+  socialLinks      WorkerSocialLink[]
+  interestedIn     WorkerInterestedPosition[]
+  workPermit       WorkPermit?
+  applications     Application[]
+  assignments      Assignment[]
+  payouts          WorkerPayout[]
+  cvSessions       CvUploadSession[]
+  squadMemberships SquadMember[]
+  ratingsReceived  Rating[]                   @relation("WorkerRatings")
+  ratingsGiven     Rating[]                   @relation("RatingsByWorker")
+  badges           WorkerBadge[]
+  favoredBy        EmployerFavoriteWorker[]
+  jobApplications  JobApplication[]
+
+  @@map("workers")
+}
+
+model WorkerSkill {
+  id       String @id @default(uuid())
+  workerId String @map("worker_id")
+  tag      String // lowercase
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@unique([workerId, tag])
+  @@map("worker_skills")
+}
+
+model WorkerSocialLink {
+  id       String @id @default(uuid())
+  workerId String @map("worker_id")
+  platform String
+  url      String
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@map("worker_social_links")
+}
+
+model WorkerEducation {
+  id         String  @id @default(uuid())
+  workerId   String  @map("worker_id")
+  school     String
+  department String?
+  degree     String?
+  startYear  Int?    @map("start_year")
+  endYear    Int?    @map("end_year")
+  isCurrent  Boolean @default(false) @map("is_current")
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@map("worker_educations")
+}
+
+model WorkerExperience {
+  id          String    @id @default(uuid())
+  workerId    String    @map("worker_id")
+  company     String
+  position    String
+  startDate   DateTime  @map("start_date")
+  endDate     DateTime? @map("end_date")
+  isCurrent   Boolean   @default(false) @map("is_current")
+  description String?
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@map("worker_experiences")
+}
+
+model WorkerCertificate {
+  id           String    @id @default(uuid())
+  workerId     String    @map("worker_id")
+  name         String
+  issuer       String?
+  issueDate    DateTime? @map("issue_date")
+  credentialId String?   @map("credential_id")
+  documentUrl  String?   @map("document_url")
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@map("worker_certificates")
+}
+
+model WorkerReference {
+  id           String  @id @default(uuid())
+  workerId     String  @map("worker_id")
+  name         String
+  title        String?
+  company      String?
+  relationship String?
+  contact      String?
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@map("worker_references")
+}
+
+model WorkerLanguage {
+  id       String @id @default(uuid())
+  workerId String @map("worker_id")
+  code     String // ISO 639-1
+  level    String // A1-C2
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@unique([workerId, code])
+  @@map("worker_languages")
+}
+
+model WorkerAvailability {
+  id        String @id @default(uuid())
+  workerId  String @map("worker_id")
+  dayOfWeek Int    @map("day_of_week") // 0=Pazar, 1=Pazartesi...
+  startTime String @map("start_time") // "09:00"
+  endTime   String @map("end_time") // "17:00"
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@map("worker_availability")
+}
+
+model WorkerInterestedPosition {
+  id            String @id @default(uuid())
+  workerId      String @map("worker_id")
+  jobCategoryId String @map("job_category_id")
+
+  worker      Worker      @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  jobCategory JobCategory @relation(fields: [jobCategoryId], references: [id])
+
+  @@unique([workerId, jobCategoryId])
+  @@map("worker_interested_positions")
+}
+
+model WorkPermit {
+  id         String    @id @default(uuid())
+  workerId   String    @unique @map("worker_id")
+  country    String
+  permitType String    @map("permit_type")
+  validUntil DateTime? @map("valid_until")
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@map("work_permits")
+}
+
+// ─────────────────────────────────────────
+// JOB CATEGORIES
+// ─────────────────────────────────────────
+
+model JobCategory {
+  id          String  @id @default(uuid())
+  name        String  @unique
+  description String?
+  isActive    Boolean @default(true) @map("is_active")
+
+  jobPostings       JobPosting[]
+  commissionRules   CommissionRule[]
+  interestedWorkers WorkerInterestedPosition[]
+
+  @@map("job_categories")
+}
+
+// ─────────────────────────────────────────
+// SPOT MARKET (Vardiya İlanları)
+// ─────────────────────────────────────────
+
+model JobPosting {
+  id          String           @id @default(uuid())
+  employerId  String           @map("employer_id")
+  locationId  String           @map("location_id")
+  categoryId  String           @map("category_id")
+  title       String
+  description String
+  shiftDate   DateTime         @map("shift_date")
+  startTime   String           @map("start_time")
+  endTime     String           @map("end_time")
+  wage        Decimal
+  currency    String           @default("TRY")
+  slots       Int              @default(1) // Kaç kişi alınacak
+  isUrgent    Boolean          @default(false) @map("is_urgent")
+  status      JobPostingStatus @default(draft)
+  createdAt   DateTime         @default(now()) @map("created_at")
+  updatedAt   DateTime         @updatedAt @map("updated_at")
+
+  // pgvector: @db.Unsupported("vector(1536)")
+  // descriptionEmbedding Unsupported("vector(1536)")? @map("description_embedding")
+
+  employer     Employer      @relation(fields: [employerId], references: [id])
+  location     Location      @relation(fields: [locationId], references: [id])
+  category     JobCategory   @relation(fields: [categoryId], references: [id])
+  applications Application[]
+  assignments  Assignment[]
+
+  @@map("job_postings")
+}
+
+// ─────────────────────────────────────────
+// KLASIK İŞ İLANLARI (Kredi Bazlı)
+// ─────────────────────────────────────────
+
+model JobListing {
+  id              String           @id @default(uuid())
+  employerId      String           @map("employer_id")
+  title           String
+  description     String
+  listingType     JobListingType   @map("listing_type")
+  status          JobListingStatus @default(draft)
+  isFeatured      Boolean          @default(false) @map("is_featured")
+  isUrgent        Boolean          @default(false) @map("is_urgent")
+  applicationMode String           @default("platform") @map("application_mode") // platform | external
+  externalUrl     String?          @map("external_url")
+  durationDays    Int              @map("duration_days") // 15 | 30 | 60
+  creditsSpent    Int              @map("credits_spent")
+  publishedAt     DateTime?        @map("published_at")
+  expiresAt       DateTime?        @map("expires_at")
+  clickCount      Int              @default(0) @map("click_count")
+  viewCount       Int              @default(0) @map("view_count")
+  createdAt       DateTime         @default(now()) @map("created_at")
+  updatedAt       DateTime         @updatedAt @map("updated_at")
+
+  employer        Employer         @relation(fields: [employerId], references: [id])
+  jobApplications JobApplication[]
+
+  @@map("job_listings")
+}
+
+model JobApplication {
+  id          String            @id @default(uuid())
+  listingId   String            @map("listing_id")
+  workerId    String            @map("worker_id")
+  coverLetter String?           @map("cover_letter")
+  status      ApplicationStatus @default(pending)
+  appliedAt   DateTime          @default(now()) @map("applied_at")
+  reviewedAt  DateTime?         @map("reviewed_at")
+
+  listing JobListing @relation(fields: [listingId], references: [id])
+  worker  Worker     @relation(fields: [workerId], references: [id]) @ignore
+
+  @@unique([listingId, workerId])
+  @@map("job_applications")
+}
+
+// ─────────────────────────────────────────
+// BAŞVURU & ATAMA (Spot Market)
+// ─────────────────────────────────────────
+
+model Application {
+  id         String            @id @default(uuid())
+  postingId  String            @map("posting_id")
+  workerId   String            @map("worker_id")
+  status     ApplicationStatus @default(pending)
+  appliedAt  DateTime          @default(now()) @map("applied_at")
+  reviewedAt DateTime?         @map("reviewed_at")
+
+  posting JobPosting @relation(fields: [postingId], references: [id])
+  worker  Worker     @relation(fields: [workerId], references: [id])
+
+  @@unique([postingId, workerId])
+  @@map("applications")
+}
+
+model Assignment {
+  id            String           @id @default(uuid())
+  postingId     String           @map("posting_id")
+  workerId      String           @map("worker_id")
+  status        AssignmentStatus @default(assigned)
+  anomalyFlags  Int              @default(0) @map("anomaly_flags") // bitmask
+  assignedAt    DateTime         @default(now()) @map("assigned_at")
+  completedAt   DateTime?        @map("completed_at")
+  grossWage     Decimal?         @map("gross_wage")
+  commissionAmt Decimal?         @map("commission_amt")
+  netWage       Decimal?         @map("net_wage")
+
+  posting     JobPosting    @relation(fields: [postingId], references: [id])
+  worker      Worker        @relation(fields: [workerId], references: [id])
+  checkInLogs CheckInLog[]
+  payout      WorkerPayout?
+  ratings     Rating[]
+
+  @@map("assignments")
+}
+
+// ─────────────────────────────────────────
+// CHECK-IN
+// ─────────────────────────────────────────
+
+model CheckInLog {
+  id           String    @id @default(uuid())
+  assignmentId String    @map("assignment_id")
+  type         String // check_in | check_out
+  mode         String // qr | manual
+  lat          Float?
+  lng          Float?
+  anomalyFlags Int       @default(0) @map("anomaly_flags")
+  confirmedBy  String?   @map("confirmed_by") // supervisor userId
+  confirmedAt  DateTime? @map("confirmed_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id])
+
+  @@map("check_in_logs")
+}
+
+// ─────────────────────────────────────────
+// SQUAD
+// ─────────────────────────────────────────
+
+model Squad {
+  id        String   @id @default(uuid())
+  name      String
+  leaderId  String   @map("leader_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  members      SquadMember[]
+  applications SquadApplication[]
+
+  @@map("squads")
+}
+
+model SquadMember {
+  squadId  String            @map("squad_id")
+  workerId String            @map("worker_id")
+  status   SquadMemberStatus @default(invited)
+  joinedAt DateTime?         @map("joined_at")
+
+  squad  Squad  @relation(fields: [squadId], references: [id], onDelete: Cascade)
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@id([squadId, workerId])
+  @@map("squad_members")
+}
+
+model SquadApplication {
+  id        String                 @id @default(uuid())
+  squadId   String                 @map("squad_id")
+  postingId String                 @map("posting_id")
+  status    SquadApplicationStatus @default(pending)
+  appliedAt DateTime               @default(now()) @map("applied_at")
+
+  squad Squad @relation(fields: [squadId], references: [id])
+
+  @@map("squad_applications")
+}
+
+// ─────────────────────────────────────────
+// KOMİSYON
+// ─────────────────────────────────────────
+
+model CommissionRule {
+  id            String          @id @default(uuid())
+  scope         CommissionScope
+  employerId    String?         @map("employer_id")
+  jobCategoryId String?         @map("job_category_id")
+  workerId      String?         @map("worker_id")
+  type          CommissionType
+  value         Decimal // 0.15 = %15 veya sabit tutar
+  validFrom     DateTime?       @map("valid_from")
+  validUntil    DateTime?       @map("valid_until")
+  isActive      Boolean         @default(true) @map("is_active")
+  createdAt     DateTime        @default(now()) @map("created_at")
+
+  employer    Employer?    @relation(fields: [employerId], references: [id])
+  jobCategory JobCategory? @relation(fields: [jobCategoryId], references: [id])
+
+  @@map("commission_rules")
+}
+
+model CommissionAuditLog {
+  id            String   @id @default(uuid())
+  assignmentId  String   @map("assignment_id")
+  ruleId        String?  @map("rule_id")
+  grossWage     Decimal  @map("gross_wage")
+  commissionAmt Decimal  @map("commission_amt")
+  netWage       Decimal  @map("net_wage")
+  calculatedAt  DateTime @default(now()) @map("calculated_at")
+  snapshotJson  Json     @map("snapshot_json") // kural anlık görüntüsü
+
+  @@map("commission_audit_logs")
+}
+
+// ─────────────────────────────────────────
+// WORKER PAYOUT
+// ─────────────────────────────────────────
+
+model WorkerPayout {
+  id           String       @id @default(uuid())
+  assignmentId String       @unique @map("assignment_id")
+  workerId     String       @map("worker_id")
+  amount       Decimal
+  currency     String       @default("TRY")
+  status       PayoutStatus @default(pending)
+  retryCount   Int          @default(0) @map("retry_count")
+  markedPaidAt DateTime?    @map("marked_paid_at")
+  confirmedAt  DateTime?    @map("confirmed_at")
+  createdAt    DateTime     @default(now()) @map("created_at")
+
+  assignment Assignment @relation(fields: [assignmentId], references: [id])
+  worker     Worker     @relation(fields: [workerId], references: [id])
+
+  @@map("worker_payouts")
+}
+
+// ─────────────────────────────────────────
+// FATURA (CommissionReceivable)
+// ─────────────────────────────────────────
+
+model CommissionReceivable {
+  id              String        @id @default(uuid())
+  employerId      String        @map("employer_id")
+  invoiceNumber   String        @unique @map("invoice_number") // AIA-2026-0001
+  period          String // "2026-07"
+  totalCommission Decimal       @map("total_commission")
+  paidAmount      Decimal       @default(0) @map("paid_amount")
+  status          InvoiceStatus @default(draft)
+  pdfObjectKey    String?       @map("pdf_object_key")
+  dueDate         DateTime      @map("due_date")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  employer Employer @relation(fields: [employerId], references: [id])
+
+  @@map("commission_receivables")
+}
+
+// ─────────────────────────────────────────
+// KREDİ SİSTEMİ
+// ─────────────────────────────────────────
+
+model CreditPackage {
+  id        String   @id @default(uuid())
+  name      String // Starter, Business, Pro, Enterprise
+  credits   Int
+  price     Decimal
+  currency  String   @default("TRY")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  transactions CreditTransaction[]
+
+  @@map("credit_packages")
+}
+
+model CreditTransaction {
+  id          String                @id @default(uuid())
+  employerId  String                @map("employer_id")
+  packageId   String?               @map("package_id")
+  type        CreditTransactionType
+  amount      Int // + için kazanım, - için harcama
+  referenceId String?               @map("reference_id") // jobListingId vb.
+  note        String?
+  expiresAt   DateTime?             @map("expires_at")
+  createdAt   DateTime              @default(now()) @map("created_at")
+
+  package CreditPackage? @relation(fields: [packageId], references: [id])
+
+  @@map("credit_transactions")
+}
+
+// ─────────────────────────────────────────
+// DEĞERLENDİRME
+// ─────────────────────────────────────────
+
+model Rating {
+  id           String    @id @default(uuid())
+  assignmentId String    @map("assignment_id")
+  raterType    String    @map("rater_type") // employer | worker
+  raterId      String    @map("rater_id")
+  workerId     String?   @map("worker_id") // employer → worker değerlendirmesi
+  employerId   String?   @map("employer_id") // worker → employer değerlendirmesi
+  score        Int // 1-5
+  comment      String?
+  isAnonymous  Boolean   @default(false) @map("is_anonymous")
+  publishedAt  DateTime? @map("published_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  assignment  Assignment @relation(fields: [assignmentId], references: [id])
+  worker      Worker?    @relation("WorkerRatings", fields: [workerId], references: [id])
+  raterWorker Worker?    @relation("RatingsByWorker", fields: [raterId], references: [id]) @ignore
+
+  @@unique([assignmentId, raterType])
+  @@map("ratings")
+}
+
+// ─────────────────────────────────────────
+// BECERİ ROZETİ
+// ─────────────────────────────────────────
+
+model BadgeDefinition {
+  id          String  @id @default(uuid())
+  name        String  @unique
+  description String?
+  iconUrl     String? @map("icon_url")
+  passScore   Int     @default(70) @map("pass_score")
+  isActive    Boolean @default(true) @map("is_active")
+
+  questions    BadgeQuestion[]
+  workerBadges WorkerBadge[]
+
+  @@map("badge_definitions")
+}
+
+model BadgeQuestion {
+  id       String @id @default(uuid())
+  badgeId  String @map("badge_id")
+  question String
+  options  Json // ["A", "B", "C", "D"]
+  answer   Int // doğru cevabın index'i
+
+  badge BadgeDefinition @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@map("badge_questions")
+}
+
+model WorkerBadge {
+  id       String   @id @default(uuid())
+  workerId String   @map("worker_id")
+  badgeId  String   @map("badge_id")
+  score    Int
+  passedAt DateTime @default(now()) @map("passed_at")
+
+  worker Worker          @relation(fields: [workerId], references: [id], onDelete: Cascade)
+  badge  BadgeDefinition @relation(fields: [badgeId], references: [id])
+
+  @@unique([workerId, badgeId])
+  @@map("worker_badges")
+}
+
+// ─────────────────────────────────────────
+// CV PIPELINE
+// ─────────────────────────────────────────
+
+model CvUploadSession {
+  id            String         @id @default(uuid())
+  workerId      String         @map("worker_id")
+  objectKey     String         @map("object_key") // Supabase Storage
+  fileFormat    String         @map("file_format") // pdf | docx
+  status        CvUploadStatus @default(uploaded)
+  extractedData Json?          @map("extracted_data") // GPT-4o çıktısı
+  errorMessage  String?        @map("error_message")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  worker Worker @relation(fields: [workerId], references: [id], onDelete: Cascade)
+
+  @@map("cv_upload_sessions")
+}
